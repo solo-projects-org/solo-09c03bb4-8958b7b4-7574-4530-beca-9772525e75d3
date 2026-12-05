@@ -22,6 +22,10 @@ from unittest import mock
 
 # 让脚本可从仓库根目录直接运行
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+# 本机无系统级 pip 时，允许从仓库内 .pydeps 引导依赖；容器内无此目录则跳过
+_deps = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".pydeps")
+if os.path.isdir(_deps) and _deps not in sys.path:
+    sys.path.insert(0, _deps)
 
 from app import create_app  # noqa: E402
 from app import config  # noqa: E402

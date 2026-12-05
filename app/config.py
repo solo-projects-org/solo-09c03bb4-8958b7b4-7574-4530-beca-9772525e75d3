@@ -11,3 +11,8 @@ MAX_BATCH_RECORDS = int(os.environ.get("NOISE_MAX_BATCH", "10000"))
 # 故障注入开关：置 1 后提交事务在写 Parquet 后、提交 SQLite 前抛错，
 # 用于自测“写入失败整批退回、照旧供数”。
 FAULT_INJECT_AFTER_WRITE = os.environ.get("NOISE_FAULT_AFTER_WRITE", "0") == "1"
+
+# 回测影响记录后台补建线程开关（默认开启；自测可置 0 改为手动推进）。
+BACKTEST_WORKER_ENABLED = os.environ.get("NOISE_BACKTEST_WORKER", "1") == "1"
+# 后台补建轮询间隔秒数。
+BACKTEST_WORKER_INTERVAL = float(os.environ.get("NOISE_BACKTEST_INTERVAL", "1.0"))

@@ -18,7 +18,22 @@
 </head>
 <body>
   <h1>系统状态（SQLite 元数据 + 街道 Parquet 指针）</h1>
-  <p><a href="/">← 返回报送/取数页</a>　·　<a href="/api/state" target="_blank">JSON 视图</a></p>
+  <p><a href="/">← 返回报送/取数页</a>　·　<a href="/backtest">日报延迟回测</a>　·　<a href="/api/state" target="_blank">JSON 视图</a></p>
+
+  <h2>回测影响记录补建进度</h2>
+  <div class="card">
+    <p>
+      已处理水位：受理批 <b>{{ progress.watermark_batch_id }}</b>
+      ／ 最新受理批 <b>{{ progress.latest_accepted_batch_id }}</b>
+      （受理批 {{ progress.accepted_batch_total }} 个，已产生影响记录 {{ progress.processed_batch_total }} 个）
+      ——
+      {% if progress.complete %}<span class="tag-ok">已补齐</span>{% else %}<span class="tag-rej">补建中…</span>{% endif %}
+    </p>
+    <p class="muted" style="color:#667085;font-size:12px;">
+      补建按受理批顺序增量回放，已处理批次不重扫；报送可并行进行，重启后从水位继续，不漏计不重计。
+      手动推进：<code>POST /api/backtest/backfill</code>；进度查询：<code>GET /api/backtest/progress</code>。
+    </p>
+  </div>
 
   <h2>批次流水 batches（含被整批退回的记录）</h2>
   <div class="card">

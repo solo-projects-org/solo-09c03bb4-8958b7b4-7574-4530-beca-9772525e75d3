@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>日报延迟回测 · 施工噪声告警</title>
+  <style>
+    :root { --line:#d7dde5; --bg:#f5f7fa; --blue:#1f5fbf; --red:#b42318; --green:#067647; --amber:#b54708; }
+    * { box-sizing: border-box; }
+    body { margin:0; font-family: "PingFang SC","Microsoft YaHei",system-ui,sans-serif; background:var(--bg); color:#1d2939; }
+    header { background:#102a56; color:#fff; padding:16px 24px; }
+    header h1 { margin:0; font-size:19px; }
+    header p { margin:6px 0 0; font-size:13px; opacity:.82; }
+    main { max-width:1180px; margin:20px auto; padding:0 16px; }
+    .tabs { display:flex; gap:8px; margin-bottom:16px; flex-wrap:wrap; }
+    .tabs a { padding:8px 16px; border:1px solid var(--line); border-radius:8px; text-decoration:none; color:#344054; background:#fff; font-size:14px; }
+    .tabs a.active { background:var(--blue); color:#fff; border-color:var(--blue); }
+    .card { background:#fff; border:1px solid var(--line); border-radius:12px; padding:20px; margin-bottom:16px; }
+    h2 { margin:0 0 12px; font-size:16px; }
+    input[type=text],input[type=date] { padding:8px 10px; border:1px solid var(--line); border-radius:8px; font-size:14px; }
+    button { padding:9px 18px; border:0; border-radius:8px; background:var(--blue); color:#fff; font-size:14px; cursor:pointer; }
+    button.ghost { background:#fff; color:var(--blue); border:1px solid var(--blue); }
+    .row { display:flex; gap:12px; align-items:center; flex-wrap:wrap; margin-top:12px; }
+    .hint { font-size:12px; color:#667085; margin-top:8px; line-height:1.7; }
+    .ok { border-left:4px solid var(--green); background:#ecfdf3; padding:10px 14px; border-radius:8px; margin-bottom:14px; font-size:14px; }
+    .err { border-left:4px solid var(--red); background:#fef3f2; padding:10px 14px; border-radius:8px; margin-bottom:14px; font-size:14px; white-space:pre-wrap; }
+    .warn { border-left:4px solid var(--amber); background:#fffaeb; padding:10px 14px; border-radius:8px; margin-bottom:14px; font-size:14px; }
+    table { border-collapse:collapse; width:100%; font-size:13px; }
+    th,td { border:1px solid var(--line); padding:7px 9px; text-align:left; }
+    th { background:#f2f4f7; }
+    .muted { color:#667085; font-size:12px; }
+    code { background:#f2f4f7; padding:1px 5px; border-radius:4px; }
+    .pill { display:inline-block; padding:2px 9px; border-radius:999px; font-size:12px; font-weight:600; }
+    .pill.add { background:#ecfdf3; color:var(--green); }
+    .pill.move { background:#eff4ff; color:var(--blue); }
+    .pill.withdraw { background:#fef3f2; color:var(--red); }
+    .pill.content { background:#fffaeb; color:var(--amber); }
+    .num { text-align:right; font-variant-numeric: tabular-nums; }
+    .detail-toggle { cursor:pointer; color:var(--blue); font-size:12px; }
+  </style>
+</head>
+<body>
+<header>
+  <h1>日报延迟回测 — 延后 N 天截数能少补发多少次</h1>
+  <p>按最高修订回放各受理批生效前后的有效明细，登记有变化的街道 × UTC 日；每档截数时刻 = 事件日次日 UTC 零点 + N 天，统计截数后登记导致的补发次数。</p>
+</header>
+<main>
+  <nav class="tabs">
+    <a href="/">报送/取数页</a>
+    <a href="/backtest" class="active">日报延迟回测</a>
+    <a href="/state" target="_blank">系统状态（含补建进度）</a>
+  </nav>
+
+  <section class="card">
+    <h2>补建进度（影响记录增量落库，重启接着补，不重扫已处理批次）</h2>
+    <p class="muted">
+      已处理水位：受理批 <b>{{ progress.watermark_batch_id }}</b>
+      ／ 最新受理批 <b>{{ progress.latest_accepted_batch_id }}</b>
+      （受理批共 {{ progress.accepted_batch_total }} 个，已产生影响记录 {{ progress.processed_batch_total }} 个）
+      ——
+      {% if progress.complete %}<span class="pill add">已补齐</span>
+      {% else %}<span class="pill content">补建中…</span> 页面提交回测会自动等待并轮询{% endif %}
+    </p>
+  </section>
+
+  {% if error %}<div class="err">✗ {{ error }}</div>{% endif %}
+
+  <section class="card">
+    <h2>回测参数</h2>
+    <form method="post" id="bt-form">
+      <div class="row">
+        <label>起始 UTC 日期 <input type="date" name="start_date" required value="{{ result.request.start_date if result and result.status=='complete' else '' }}"></label>
+        <label>结束 UTC 日期 <input type="date" name="end_date" required value="{{ result.request.end_date if result and result.status=='complete' else '' }}"></label>
+        <label>延迟天数（多个非负整数，逗号或空格分隔）
+          <input type="text" name="delays" size="22" required placeholder="0,1,2,3"
+                 value="{{ result.request.delays | join(', ') if result and result.status=='complete' else '0,1,2,3' }}">
+        </label>
+        <label>参考受理批号（留空＝最新 <b>{{ latest_batch }}</b>）
+          <input type="text" name="ref_batch_id" size="10"
+                 value="{{ result.request.ref_batch_id if result and result.status=='complete' else '' }}">
+        </label>
+        <button type="submit">开始回测</button>
+      </div>
+      <p class="hint">
+        ① 只统计参考批号以内、且在对应截数时刻<b>之后</b>登记的批次所致补发；
+        ② 参考批登记时刻不得早于任一档位的截数时刻，否则请求无效；
+        ③ 同批同街道同日只计一次，改派换日计新旧归属，撤回计旧归属，退回批/迟到旧版/原样重传不计；
+        ④ 固定参考批号时结果可复算。
+      </p>
+    </form>
+  </section>
+
+  {% if result and result.status == 'building' %}
+  <section class="card">
+    <div class="warn">⏳ 影响记录仍在补建中（水位 {{ result.progress.watermark_batch_id }} ／ {{ result.progress.latest_accepted_batch_id }}），本结果不完整，请勿当作完整结论。页面将自动轮询……</div>
+  </section>
+  {% endif %}
+
+  {% if result and result.status == 'complete' %}
+  <section class="card">
+    <h2>回测结果 · 参考批 #{{ result.reference_batch.batch_id }}（登记于 {{ result.reference_batch.registered_at }}）</h2>
+    <p class="muted">日段 {{ result.request.start_date }} ~ {{ result.request.end_date }}，日段内参与统计的影响记录 {{ result.impact_record_count }} 条（同批同街道同日已去重）。</p>
+    <table>
+      <thead>
+        <tr>
+          <th>延迟 N 天</th>
+          <th class="num">补发总次数</th>
+          <th class="num">受影响街道日数</th>
+          <th class="num">较上一档再减少</th>
+          <th>按事件日分布</th>
+          <th>明细</th>
+        </tr>
+      </thead>
+      <tbody>
+      {% for t in result.tiers %}
+        <tr>
+          <td><b>{{ t.delay_days }}</b> 天</td>
+          <td class="num"><b>{{ t.reissue_total }}</b></td>
+          <td class="num">{{ t.affected_street_day_count }}</td>
+          <td class="num">{% if t.saved_vs_prev_tier is not none %}−{{ t.saved_vs_prev_tier }}{% else %}—{% endif %}</td>
+          <td class="muted">
+            {% for d in t.reissue_by_event_date %}{{ d.event_date }}: {{ d.count }} 次{% if not loop.last %}；{% endif %}{% else %}—{% endfor %}
+          </td>
+          <td><span class="detail-toggle" onclick="toggleDetail('detail-{{ loop.index }}')">展开/收起（{{ t.reissues|length }}）</span></td>
+        </tr>
+        <tr id="detail-{{ loop.index }}" style="display:none">
+          <td colspan="6">
+            {% if t.reissues %}
+            <table>
+              <thead><tr><th>街道</th><th>UTC 事件日</th><th>变化类型</th><th>致因批次</th><th>批次登记时刻(UTC)</th><th>本档截数时刻(UTC)</th></tr></thead>
+              <tbody>
+              {% for r in t.reissues %}
+                <tr>
+                  <td>{{ r.street }}</td><td>{{ r.event_date }}</td>
+                  <td><span class="pill {{ r.change_type }}">{{ r.change_type }}</span></td>
+                  <td>#{{ r.batch_id }}</td><td>{{ r.registered_at }}</td><td>{{ r.cutoff_at }}</td>
+                </tr>
+              {% endfor %}
+              </tbody>
+            </table>
+            {% else %}<span class="muted">该档位下无补发。</span>{% endif %}
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    <p class="hint">
+      变化类型：<span class="pill add">add</span> 新归属新增出数；
+      <span class="pill move">move</span> 改派/换日（新旧归属各一条）；
+      <span class="pill withdraw">withdraw</span> 撤回（旧归属移除）；
+      <span class="pill content">content</span> 街道日不变但明细内容（如声级/时刻/修订）变化。
+    </p>
+  </section>
+  {% endif %}
+</main>
+
+<script>
+function toggleDetail(id) {
+  const el = document.getElementById(id);
+  el.style.display = el.style.display === 'none' ? '' : 'none';
+}
+
+// 表单改走 fetch：补建未完成（202）时自动轮询，完成后原地渲染
+const form = document.getElementById('bt-form');
+if (form) {
+  form.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const params = new URLSearchParams(new FormData(form));
+    const btn = form.querySelector('button[type=submit]');
+    btn.disabled = true;
+    try {
+      let resp = await fetch('/api/backtest', { method: 'POST', body: params });
+      let data = await resp.json();
+      while (resp.status === 202) {
+        await new Promise(r => setTimeout(r, 1000));
+        resp = await fetch('/api/backtest', { method: 'POST', body: params });
+        data = await resp.json();
+      }
+      if (!resp.ok) {
+        alert('回测请求被拒绝：\n' + (data.error || resp.status));
+        return;
+      }
+      // 服务端已渲染完整页面时，直接刷新走表单回退；这里简单 reload 带上结果不便，
+      // 改为重新提交一次原生表单（此时补建已完成，服务端会渲染完整结果）
+      form.submit();
+    } finally {
+      btn.disabled = false;
+    }
+  });
+}
+</script>
+</body>
+</html>

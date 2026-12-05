@@ -8,6 +8,8 @@ services:
     environment:
       NOISE_DATA_DIR: /data
       NOISE_FAULT_AFTER_WRITE: "0"
+      NOISE_BACKTEST_WORKER: "1"
+      NOISE_BACKTEST_INTERVAL: "1.0"
     volumes:
       - ./data:/data
     restart: unless-stopped

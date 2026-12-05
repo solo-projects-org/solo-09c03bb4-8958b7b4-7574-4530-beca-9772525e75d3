@@ -5,6 +5,8 @@ import json
 
 from flask import Flask, jsonify, render_template, request
 
+from . import config
+from .backtest import BacktestError, BacktestStore
 from .storage import BatchRejected, NoiseStore
 from .validation import ACTION_UPSERT, ACTION_WITHDRAW, ValidationError
 
@@ -13,7 +15,12 @@ def create_app() -> Flask:
     app = Flask(__name__)
     store = NoiseStore()
     store.init_db()
+    backtest = BacktestStore(store)
+    backtest.init_tables()
     app.extensions["noise_store"] = store
+    app.extensions["backtest_store"] = backtest
+    if config.BACKTEST_WORKER_ENABLED:
+        backtest.start_background_worker(config.BACKTEST_WORKER_INTERVAL)
 
     def _parse_payload():
         """同时支持 application/json 与网页表单（表单里放 JSON 文本）。"""
@@ -91,11 +98,74 @@ def create_app() -> Flask:
 
     @app.get("/state")
     def state():
-        return render_template("state.html", state=store.state())
+        return render_template("state.html", state=store.state(), progress=backtest.build_progress())
 
     @app.get("/api/state")
     def api_state():
-        return jsonify(store.state())
+        return jsonify({**store.state(), "backtest_progress": backtest.build_progress()})
+
+    # ---------- 回测 ----------
+    def _parse_backtest_params():
+        start_date = request.values.get("start_date", "").strip()
+        end_date = request.values.get("end_date", "").strip()
+        raw_delays = request.values.get("delays", "").strip()
+        raw_ref = request.values.get("ref_batch_id", "").strip()
+
+        delays: list[int] = []
+        for token in raw_delays.replace(",", " ").split():
+            try:
+                n = int(token)
+            except ValueError as exc:
+                raise BacktestError(f"延迟天数必须是非负整数，收到 {token!r}") from exc
+            delays.append(n)
+
+        ref_batch_id = None
+        if raw_ref:
+            try:
+                ref_batch_id = int(raw_ref)
+            except ValueError as exc:
+                raise BacktestError(f"参考受理批号必须是整数，收到 {raw_ref!r}") from exc
+        return start_date, end_date, delays, ref_batch_id
+
+    @app.route("/backtest", methods=["GET", "POST"])
+    def backtest_page():
+        result = None
+        error = None
+        latest_batch = backtest.build_progress()["latest_accepted_batch_id"]
+        if request.method == "POST":
+            try:
+                start_date, end_date, delays, ref_batch_id = _parse_backtest_params()
+                result = backtest.run_backtest(start_date, end_date, delays, ref_batch_id)
+            except BacktestError as exc:
+                error = str(exc)
+        return render_template(
+            "backtest.html",
+            result=result,
+            error=error,
+            progress=backtest.build_progress(),
+            latest_batch=latest_batch,
+        )
+
+    @app.post("/api/backtest")
+    def api_backtest():
+        try:
+            start_date, end_date, delays, ref_batch_id = _parse_backtest_params()
+            result = backtest.run_backtest(start_date, end_date, delays, ref_batch_id)
+        except BacktestError as exc:
+            return jsonify({"status": "rejected", "error": str(exc)}), 400
+        # 补建未完成：明确返回 202，绝不把未补齐的结果当完整
+        http_status = 202 if result.get("status") == "building" else 200
+        return jsonify(result), http_status
+
+    @app.get("/api/backtest/progress")
+    def api_backtest_progress():
+        return jsonify(backtest.build_progress())
+
+    @app.post("/api/backtest/backfill")
+    def api_backtest_backfill():
+        """手动触发一轮补建（主要供自测/运维使用），返回处理批次数与进度。"""
+        processed = backtest.process_pending_batches()
+        return jsonify({"processed": processed, "progress": backtest.build_progress()})
 
     @app.get("/healthz")
     def healthz():
